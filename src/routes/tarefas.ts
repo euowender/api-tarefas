@@ -21,7 +21,7 @@ export async function tarefasRoutes(
 ): Promise<void> {
   const { repo } = opts;
 
-  // GET /tarefas?status=pendente|concluida&busca=texto
+  // GET /tarefas?status=&prioridade=&busca=&ordenar=&pagina=&limite=
   app.get("/tarefas", async (request, reply) => {
     const query = listarTarefasQuerySchema.safeParse(request.query);
     if (!query.success) {
@@ -31,8 +31,15 @@ export async function tarefasRoutes(
       });
     }
 
-    const tarefas = repo.listar(query.data);
-    return reply.code(200).send({ tarefas, total: tarefas.length });
+    const { pagina, limite } = query.data;
+    const { tarefas, total } = repo.listar(query.data);
+    return reply.code(200).send({
+      tarefas,
+      total,
+      pagina,
+      limite,
+      totalPaginas: total === 0 ? 0 : Math.ceil(total / limite),
+    });
   });
 
   // POST /tarefas

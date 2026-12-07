@@ -13,9 +13,19 @@ import { buildApp } from "./app.js";
  * ou exporte as variáveis no shell antes de `npm run dev`.
  */
 const port = Number(process.env.PORT ?? 3000);
+if (!Number.isInteger(port) || port < 1 || port > 65535) {
+  console.error(`PORT inválida: "${process.env.PORT}". Use um inteiro entre 1 e 65535.`);
+  process.exit(1);
+}
 const host = process.env.HOST ?? "0.0.0.0";
 
 const app = buildApp({ logger: true });
+
+if (!process.env.API_TOKEN) {
+  app.log.warn(
+    "API_TOKEN não definida: usando o token padrão de desenvolvimento (dev-token). Defina API_TOKEN em produção.",
+  );
+}
 
 try {
   const endereco = await app.listen({ port, host });

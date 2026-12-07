@@ -54,13 +54,26 @@ function rowParaTarefa(row: TarefaRow): Tarefa {
 }
 
 export interface TarefasRepository {
-  listar(filtros: ListarTarefasQuery): Tarefa[];
+  listar(filtros: ListarTarefasQuery): { tarefas: Tarefa[]; total: number };
   buscarPorId(id: number): Tarefa | undefined;
   criar(input: CriarTarefaInput): Tarefa;
   atualizar(id: number, input: AtualizarTarefaInput): Tarefa | undefined;
   deletar(id: number): boolean;
   fechar(): void;
 }
+
+/** Escapa os curingas do LIKE (`%`, `_` e a própria barra) para busca literal. */
+function escaparLike(termo: string): string {
+  return termo.replace(/[\\%_]/g, (c) => `\\${c}`);
+}
+
+const ORDENACOES: Record<ListarTarefasQuery["ordenar"], string> = {
+  recentes: "id DESC",
+  antigas: "id ASC",
+  prioridade:
+    "CASE prioridade WHEN 'alta' THEN 0 WHEN 'media' THEN 1 ELSE 2 END ASC, id DESC",
+  atualizacao: "atualizado_em DESC, id DESC",
+};
 
 export function criarBanco(databasePath: string): TarefasRepository {
   if (databasePath !== ":memory:") {
@@ -96,24 +109,41 @@ export function criarBanco(databasePath: string): TarefasRepository {
   return {
     listar(filtros) {
       const condicoes: string[] = [];
-      const params: Record<string, string> = {};
+      const params: Record<string, string | number> = {};
 
       if (filtros.status) {
         condicoes.push("status = @status");
         params.status = filtros.status;
       }
 
+      if (filtros.prioridade) {
+        condicoes.push("prioridade = @prioridade");
+        params.prioridade = filtros.prioridade;
+      }
+
       if (filtros.busca) {
-        condicoes.push("(titulo LIKE @busca OR descricao LIKE @busca)");
-        params.busca = `%${filtros.busca}%`;
+        // ESCAPE '\' + termo escapado: "%" e "_" da busca são literais,
+        // não curingas (buscar "%" não pode retornar todas as tarefas).
+        condicoes.push(
+          "(titulo LIKE @busca ESCAPE '\\' OR descricao LIKE @busca ESCAPE '\\')",
+        );
+        params.busca = `%${escaparLike(filtros.busca)}%`;
       }
 
       const where = condicoes.length > 0 ? `WHERE ${condicoes.join(" AND ")}` : "";
-      const rows = db
-        .prepare(`SELECT * FROM tarefas ${where} ORDER BY id DESC`)
-        .all(params) as TarefaRow[];
 
-      return rows.map(rowParaTarefa);
+      const totalRow = db
+        .prepare(`SELECT COUNT(*) AS total FROM tarefas ${where}`)
+        .get(params) as { total: number };
+
+      const offset = (filtros.pagina - 1) * filtros.limite;
+      const rows = db
+        .prepare(
+          `SELECT * FROM tarefas ${where} ORDER BY ${ORDENACOES[filtros.ordenar]} LIMIT @limite OFFSET @offset`,
+        )
+        .all({ ...params, limite: filtros.limite, offset }) as TarefaRow[];
+
+      return { tarefas: rows.map(rowParaTarefa), total: totalRow.total };
     },
 
     buscarPorId(id) {

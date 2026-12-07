@@ -309,6 +309,156 @@ describe("DELETE /tarefas/:id", () => {
   });
 });
 
+describe("paginação, filtros e ordenação", () => {
+  it("pagina os resultados e informa total/totalPaginas", async () => {
+    for (let i = 1; i <= 5; i++) {
+      await criarTarefa({ titulo: `Paginada ${i}` });
+    }
+
+    const pagina1 = await app.inject({
+      method: "GET",
+      url: "/tarefas?busca=Paginada&limite=2&pagina=1&ordenar=antigas",
+      headers: auth,
+    });
+    expect(pagina1.statusCode).toBe(200);
+    const corpo1 = pagina1.json();
+    expect(corpo1.total).toBe(5);
+    expect(corpo1.totalPaginas).toBe(3);
+    expect(corpo1.pagina).toBe(1);
+    expect(corpo1.limite).toBe(2);
+    expect(corpo1.tarefas.map((t: { titulo: string }) => t.titulo)).toEqual([
+      "Paginada 1",
+      "Paginada 2",
+    ]);
+
+    const pagina3 = await app.inject({
+      method: "GET",
+      url: "/tarefas?busca=Paginada&limite=2&pagina=3&ordenar=antigas",
+      headers: auth,
+    });
+    expect(pagina3.json().tarefas).toHaveLength(1);
+
+    const alem = await app.inject({
+      method: "GET",
+      url: "/tarefas?busca=Paginada&limite=2&pagina=99",
+      headers: auth,
+    });
+    expect(alem.statusCode).toBe(200);
+    expect(alem.json().tarefas).toEqual([]);
+    expect(alem.json().total).toBe(5);
+  });
+
+  it("rejeita pagina/limite fora dos limites razoáveis", async () => {
+    for (const url of [
+      "/tarefas?pagina=0",
+      "/tarefas?pagina=abc",
+      "/tarefas?limite=0",
+      "/tarefas?limite=101",
+      "/tarefas?limite=1.5",
+    ]) {
+      const res = await app.inject({ method: "GET", url, headers: auth });
+      expect(res.statusCode, url).toBe(400);
+    }
+  });
+
+  it("filtra por prioridade e ordena por prioridade", async () => {
+    await criarTarefa({ titulo: "Ordenável baixa", prioridade: "baixa" });
+    await criarTarefa({ titulo: "Ordenável alta", prioridade: "alta" });
+
+    const soAlta = await app.inject({
+      method: "GET",
+      url: "/tarefas?prioridade=alta&busca=Ordenável",
+      headers: auth,
+    });
+    expect(soAlta.json().total).toBe(1);
+    expect(soAlta.json().tarefas[0].prioridade).toBe("alta");
+
+    const ordenadas = await app.inject({
+      method: "GET",
+      url: "/tarefas?busca=Ordenável&ordenar=prioridade",
+      headers: auth,
+    });
+    expect(
+      ordenadas.json().tarefas.map((t: { prioridade: string }) => t.prioridade),
+    ).toEqual(["alta", "baixa"]);
+  });
+
+  it("busca trata % e _ como literais, não curingas", async () => {
+    await criarTarefa({ titulo: "Meta 100% atingida" });
+    await criarTarefa({ titulo: "Meta 1000 atingida" });
+
+    const res = await app.inject({
+      method: "GET",
+      url: "/tarefas?busca=100%25",
+      headers: auth,
+    });
+    expect(res.json().total).toBe(1);
+    expect(res.json().tarefas[0].titulo).toBe("Meta 100% atingida");
+  });
+});
+
+describe("validação estrita e erros do cliente", () => {
+  it("rejeita campo desconhecido no POST (400)", async () => {
+    const res = await criarTarefa({ titulo: "Com campo extra", status: "concluida" });
+    expect(res.statusCode).toBe(400);
+  });
+
+  it("rejeita campo desconhecido no PATCH (400)", async () => {
+    const criada = await criarTarefa({ titulo: "Patch estrito" });
+    const res = await app.inject({
+      method: "PATCH",
+      url: `/tarefas/${criada.json().id}`,
+      headers: auth,
+      payload: { dono: "ninguém" },
+    });
+    expect(res.statusCode).toBe(400);
+  });
+
+  it("rejeita parâmetro de consulta desconhecido (400)", async () => {
+    const res = await app.inject({
+      method: "GET",
+      url: "/tarefas?statuz=pendente",
+      headers: auth,
+    });
+    expect(res.statusCode).toBe(400);
+  });
+
+  it("JSON malformado retorna 400 padronizado", async () => {
+    const res = await app.inject({
+      method: "POST",
+      url: "/tarefas",
+      headers: { ...auth, "content-type": "application/json" },
+      payload: "{invalido",
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().erro).toBe("Requisição inválida");
+    expect(Array.isArray(res.json().detalhes)).toBe(true);
+  });
+
+  it("tipo de conteúdo não suportado retorna 415 padronizado (não 500)", async () => {
+    const res = await app.inject({
+      method: "POST",
+      url: "/tarefas",
+      headers: { ...auth, "content-type": "application/xml" },
+      payload: "<tarefa><titulo>Teste</titulo></tarefa>",
+    });
+    expect(res.statusCode).toBe(415);
+    expect(res.json().erro).toBe("Tipo de conteúdo não suportado");
+  });
+
+  it("401 traz detalhes como lista e aceita o esquema bearer em minúsculas", async () => {
+    const semToken = await app.inject({ method: "GET", url: "/tarefas" });
+    expect(Array.isArray(semToken.json().detalhes)).toBe(true);
+
+    const minusculo = await app.inject({
+      method: "GET",
+      url: "/tarefas",
+      headers: { authorization: `bearer ${TOKEN}` },
+    });
+    expect(minusculo.statusCode).toBe(200);
+  });
+});
+
 describe("rotas desconhecidas", () => {
   it("retorna 404 padronizado", async () => {
     const res = await app.inject({ method: "GET", url: "/nao-existe" });

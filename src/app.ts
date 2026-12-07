@@ -33,14 +33,23 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     repo.fechar();
   });
 
-  // Erros inesperados e JSON malformado também seguem o formato padrão.
+  // Erros do cliente (4xx: JSON malformado, corpo grande demais, tipo de
+  // conteúdo não suportado etc.) mantêm o código original e seguem o
+  // formato padrão; só falhas inesperadas viram 500.
+  const MENSAGENS_4XX: Record<number, string> = {
+    400: "Requisição inválida",
+    413: "Corpo da requisição muito grande",
+    415: "Tipo de conteúdo não suportado",
+  };
+
   app.setErrorHandler((error, _request, reply) => {
     const err = error as { statusCode?: number; message?: string };
+    const status = err.statusCode ?? 500;
 
-    if (err.statusCode === 400) {
-      return reply.code(400).send({
-        erro: "Requisição inválida",
-        detalhes: [err.message ?? "Corpo da requisição inválido"],
+    if (status >= 400 && status < 500) {
+      return reply.code(status).send({
+        erro: MENSAGENS_4XX[status] ?? "Erro na requisição",
+        detalhes: [err.message ?? "Requisição inválida"],
       });
     }
 
